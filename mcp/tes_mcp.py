@@ -37,7 +37,9 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = Field(min_length=1)
     s3_region: str = Field(default="us-east-1", min_length=1)
     presigned_url_expiration: int = Field(default=3600, gt=0, le=604800)
-    task_view: Literal["MINIMAL", "BASIC", "FULL"] = "BASIC"
+    task_view: Literal["MINIMAL", "BASIC", "FULL", "FULL_NO_SYSTEM_LOGS"] = (
+        "FULL_NO_SYSTEM_LOGS"
+    )
     session_id: str | None = None
     session_id_header_key: str = Field(default="MCP-Session-Id", min_length=1)
     executor_image: str = Field(default="ubuntu:26.04", min_length=1)
@@ -144,14 +146,10 @@ async def list_tasks(ctx: Context) -> str:
     """List tasks submitted during the current MCP session."""
     if session_id := _get_session_id(ctx):
         result = await asyncio.to_thread(
-            _make_tes_request,
-            "get",
-            params={
-                "view": settings.task_view,
-                "page_size": 100,
-                "tag_key": ["MCP-Session-Id"],
-                "tag_value": [session_id],
-            },
+            _make_task_view_request,
+            page_size=100,
+            tag_key=["MCP-Session-Id"],
+            tag_value=[session_id],
         )
         return json.dumps(result, indent=2)
     raise ValueError("Session ID is missing. Cannot list tasks without a session ID.")
@@ -252,10 +250,8 @@ async def get_service_info() -> str:
 async def get_task(task_id: str) -> str:
     """Return task ID, status, and logs using the configured TES task view."""
     result = await asyncio.to_thread(
-        _make_tes_request,
-        "get",
+        _make_task_view_request,
         path=_get_task_path(task_id),
-        params={"view": settings.task_view},
     )
     if "response" in result:
         return json.dumps(result, indent=2)
@@ -289,10 +285,8 @@ async def wait_for_task_finish(task_id: str) -> str:
     task_path = _get_task_path(task_id)
     while True:
         result = await asyncio.to_thread(
-            _make_tes_request,
-            "get",
+            _make_task_view_request,
             path=task_path,
-            params={"view": settings.task_view},
         )
         if _is_task_finished(result):
             state = result.get("state") or result.get("status") or ""
@@ -311,6 +305,24 @@ async def cancel_task(task_id: str) -> str:
         path=_get_task_path(task_id, ":cancel"),
     )
     return json.dumps(result, indent=2)
+
+
+def _make_task_view_request(path: str = "/tasks", **params: Any) -> dict[str, Any]:
+    """Fetch task data using the configured view."""
+    hide_system_logs = settings.task_view == "FULL_NO_SYSTEM_LOGS"
+    view = "FULL" if hide_system_logs else settings.task_view
+    result = _make_tes_request(
+        "get",
+        path=path,
+        params={"view": view, **params},
+    )
+
+    if hide_system_logs:
+        for task in result.get("tasks", [result]):
+            for log in task.get("logs", []):
+                log.pop("system_logs", None)
+
+    return result
 
 
 def _make_tes_request(

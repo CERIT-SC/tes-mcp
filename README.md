@@ -14,13 +14,14 @@ TES (Task Execution Service) as an MCP tool, enabling users to execute scripts i
 ## Task response detail
 
 `TASK_VIEW` controls how much task information the TES server returns. It accepts
-`MINIMAL`, `BASIC`, or `FULL` and defaults to `BASIC`.
+`MINIMAL`, `BASIC`, `FULL`, or `FULL_NO_SYSTEM_LOGS` and defaults to `FULL_NO_SYSTEM_LOGS`.
 
 | Value | Task response contents |
 | --- | --- |
 | `MINIMAL` | Only task ID and state; `get_task` returns `logs: null`. |
 | `BASIC` | Execution metadata without system logs, executor stdout/stderr, or embedded input contents. |
 | `FULL` | All fields, including system logs and executor output. |
+| `FULL_NO_SYSTEM_LOGS` | Requests `FULL`, then removes system logs locally while retaining executor stdout/stderr. |
 
 ## Persistent environment between tasks
 
