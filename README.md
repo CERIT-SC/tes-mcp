@@ -4,12 +4,23 @@ TES (Task Execution Service) as an MCP tool, enabling users to execute scripts i
 
 - Run scripts via TES, store generated outputs in S3-compatible storage, and receive a presigned URL.
 - List TES tasks associated with a specific session.
-- Retrieve detailed information about individual TES tasks, including status and execution metadata.
+- Retrieve task information with response detail controlled by `TASK_VIEW`.
 - Wait for a TES task to reach a terminal state.
 - Sleep for up to 300 seconds without blocking the server's event loop.
 - Cancel running TES tasks when they are no longer needed.
 - Generate presigned URLs for known files in a session.
 - Create a `.tar.gz` archive of all session files through TES and generate a presigned URL.
+
+## Task response detail
+
+`TASK_VIEW` controls how much task information the TES server returns. It accepts
+`MINIMAL`, `BASIC`, or `FULL` and defaults to `BASIC`.
+
+| Value | Task response contents |
+| --- | --- |
+| `MINIMAL` | Only task ID and state; `get_task` returns `logs: null`. |
+| `BASIC` | Execution metadata without system logs, executor stdout/stderr, or embedded input contents. |
+| `FULL` | All fields, including system logs and executor output. |
 
 ## Persistent environment between tasks
 

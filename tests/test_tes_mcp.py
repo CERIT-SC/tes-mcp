@@ -35,6 +35,13 @@ def test_settings_rejects_invalid_tes_url():
         )
 
 
+def test_settings_rejects_invalid_task_view(monkeypatch):
+    monkeypatch.setenv("TASK_VIEW", "DEBUG")
+
+    with pytest.raises(ValidationError, match="task_view"):
+        tes_mcp.Settings(_env_file=None)
+
+
 MODULE_DIR = Path(__file__).parents[1] / "mcp"
 
 
@@ -475,7 +482,7 @@ def test_list_tasks_requests_session_tasks(monkeypatch, tes_request):
         "method": "get",
         "path": "/tasks",
         "params": {
-            "view": "FULL",
+            "view": "BASIC",
             "page_size": 100,
             "tag_key": ["MCP-Session-Id"],
             "tag_value": ["session-123"],
@@ -699,8 +706,18 @@ def test_get_task_encodes_task_id(monkeypatch, tes_request):
     assert tes_request == {
         "method": "get",
         "path": "/tasks/task%2Fwith%20spaces",
-        "params": {"view": "FULL"},
+        "params": {"view": "BASIC"},
     }
+
+
+@pytest.mark.parametrize("task_view", ["MINIMAL", "BASIC", "FULL"])
+def test_get_task_uses_task_view_from_environment(monkeypatch, tes_request, task_view):
+    monkeypatch.setenv("TASK_VIEW", task_view)
+    monkeypatch.setattr(tes_mcp, "settings", tes_mcp.Settings(_env_file=None))
+
+    asyncio.run(tes_mcp.get_task("task-123"))
+
+    assert tes_request["params"] == {"view": task_view}
 
 
 def test_sleep_waits_and_returns_success(monkeypatch):
@@ -773,12 +790,12 @@ def test_wait_for_task_finish_polls_until_terminal(monkeypatch, tes_request):
         {
             "method": "get",
             "path": "/tasks/task-123",
-            "params": {"view": "FULL"},
+            "params": {"view": "BASIC"},
         },
         {
             "method": "get",
             "path": "/tasks/task-123",
-            "params": {"view": "FULL"},
+            "params": {"view": "BASIC"},
         },
     ]
     assert waits == [1]

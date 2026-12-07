@@ -68,6 +68,8 @@ spec:
               value: {{ .Values.s3Region | quote }}
             - name: PRESIGNED_URL_EXPIRATION
               value: {{ .Values.presignedUrlExpiration | quote }}
+            - name: TASK_VIEW
+              value: {{ .Values.taskView | quote }}
             - name: EXECUTOR_IMAGE
               value: {{ .Values.executorImage | quote }}
           resources:
