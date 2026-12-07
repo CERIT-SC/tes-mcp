@@ -42,6 +42,14 @@ def test_settings_rejects_invalid_task_view(monkeypatch):
         tes_mcp.Settings(_env_file=None)
 
 
+def test_settings_task_view_defaults_to_basic(monkeypatch):
+    monkeypatch.delenv("TASK_VIEW", raising=False)
+
+    settings = tes_mcp.Settings(_env_file=None)
+
+    assert settings.task_view == "BASIC"
+
+
 MODULE_DIR = Path(__file__).parents[1] / "mcp"
 
 
@@ -59,6 +67,7 @@ def tes_request(monkeypatch):
         tes_password="password",
         output_path="/results",
         output_url="s3://bucket/results",
+        task_view="BASIC",
         executor_image="ubuntu:20.04",
     )
     monkeypatch.setattr(tes_mcp, "settings", settings)
