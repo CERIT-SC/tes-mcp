@@ -35,6 +35,21 @@ def test_settings_rejects_invalid_tes_url():
         )
 
 
+def test_settings_rejects_invalid_task_view(monkeypatch):
+    monkeypatch.setenv("TASK_VIEW", "DEBUG")
+
+    with pytest.raises(ValidationError, match="task_view"):
+        tes_mcp.Settings(_env_file=None)
+
+
+def test_settings_task_view_defaults_to_full_no_system_logs(monkeypatch):
+    monkeypatch.delenv("TASK_VIEW", raising=False)
+
+    settings = tes_mcp.Settings(_env_file=None)
+
+    assert settings.task_view == "FULL_NO_SYSTEM_LOGS"
+
+
 MODULE_DIR = Path(__file__).parents[1] / "mcp"
 
 
@@ -52,6 +67,7 @@ def tes_request(monkeypatch):
         tes_password="password",
         output_path="/results",
         output_url="s3://bucket/results",
+        task_view="BASIC",
         executor_image="ubuntu:20.04",
     )
     monkeypatch.setattr(tes_mcp, "settings", settings)
@@ -475,12 +491,50 @@ def test_list_tasks_requests_session_tasks(monkeypatch, tes_request):
         "method": "get",
         "path": "/tasks",
         "params": {
-            "view": "FULL",
+            "view": "BASIC",
             "page_size": 100,
             "tag_key": ["MCP-Session-Id"],
             "tag_value": ["session-123"],
         },
     }
+
+
+def test_list_tasks_full_no_system_logs_preserves_executor_output(
+    monkeypatch, tes_request
+):
+    tes_mcp.settings.task_view = "FULL_NO_SYSTEM_LOGS"
+    context = SimpleNamespace(headers={"MCP-Session-Id": "session-123"})
+    response = {
+        "tasks": [
+            {
+                "id": "task-123",
+                "logs": [
+                    {
+                        "logs": [{"stdout": "task output", "stderr": "task error"}],
+                        "system_logs": ["scheduler details"],
+                    }
+                ],
+            }
+        ]
+    }
+
+    def fake_tes_request(method, path="/tasks", **kwargs):
+        tes_request.update(method=method, path=path, **kwargs)
+        return response
+
+    monkeypatch.setattr(tes_mcp, "_make_tes_request", fake_tes_request)
+
+    result = asyncio.run(tes_mcp.list_tasks(ctx=context))
+
+    assert json.loads(result) == {
+        "tasks": [
+            {
+                "id": "task-123",
+                "logs": [{"logs": [{"stdout": "task output", "stderr": "task error"}]}],
+            }
+        ]
+    }
+    assert tes_request["params"]["view"] == "FULL"
 
 
 def test_get_presigned_url_for_session_object(monkeypatch, tes_request):
@@ -699,8 +753,92 @@ def test_get_task_encodes_task_id(monkeypatch, tes_request):
     assert tes_request == {
         "method": "get",
         "path": "/tasks/task%2Fwith%20spaces",
-        "params": {"view": "FULL"},
+        "params": {"view": "BASIC"},
     }
+
+
+@pytest.mark.parametrize("task_view", ["MINIMAL", "BASIC", "FULL"])
+def test_get_task_uses_task_view_from_environment(monkeypatch, tes_request, task_view):
+    monkeypatch.setenv("TASK_VIEW", task_view)
+    monkeypatch.setattr(tes_mcp, "settings", tes_mcp.Settings(_env_file=None))
+
+    asyncio.run(tes_mcp.get_task("task-123"))
+
+    assert tes_request["params"] == {"view": task_view}
+
+
+def test_get_task_full_preserves_system_logs(monkeypatch):
+    monkeypatch.setenv("TASK_VIEW", "FULL")
+    monkeypatch.setattr(tes_mcp, "settings", tes_mcp.Settings(_env_file=None))
+    logs = [
+        {
+            "logs": [{"stdout": "task output", "stderr": "task error"}],
+            "system_logs": ["scheduler details"],
+        }
+    ]
+    monkeypatch.setattr(
+        tes_mcp,
+        "_make_tes_request",
+        lambda *args, **kwargs: {
+            "id": "task-123",
+            "state": "COMPLETE",
+            "logs": logs,
+        },
+    )
+
+    result = asyncio.run(tes_mcp.get_task("task-123"))
+
+    assert json.loads(result)["logs"] == logs
+
+
+def test_get_task_full_no_system_logs_preserves_executor_output(
+    monkeypatch, tes_request
+):
+    monkeypatch.setenv("TASK_VIEW", "FULL_NO_SYSTEM_LOGS")
+    monkeypatch.setattr(tes_mcp, "settings", tes_mcp.Settings(_env_file=None))
+    response = {
+        "id": "task-123",
+        "state": "COMPLETE",
+        "logs": [
+            {
+                "logs": [
+                    {
+                        "stdout": "task output",
+                        "stderr": "task error",
+                        "exit_code": 1,
+                    }
+                ],
+                "system_logs": ["scheduler details"],
+                "metadata": {"worker": "worker-1"},
+            }
+        ],
+    }
+
+    def fake_tes_request(method, path="/tasks", **kwargs):
+        tes_request.update(method=method, path=path, **kwargs)
+        return response
+
+    monkeypatch.setattr(tes_mcp, "_make_tes_request", fake_tes_request)
+
+    result = asyncio.run(tes_mcp.get_task("task-123"))
+
+    assert json.loads(result) == {
+        "task_id": "task-123",
+        "status": "COMPLETE",
+        "logs": [
+            {
+                "logs": [
+                    {
+                        "stdout": "task output",
+                        "stderr": "task error",
+                        "exit_code": 1,
+                    }
+                ],
+                "metadata": {"worker": "worker-1"},
+            }
+        ],
+    }
+    assert tes_request["params"] == {"view": "FULL"}
 
 
 def test_sleep_waits_and_returns_success(monkeypatch):
@@ -773,12 +911,12 @@ def test_wait_for_task_finish_polls_until_terminal(monkeypatch, tes_request):
         {
             "method": "get",
             "path": "/tasks/task-123",
-            "params": {"view": "FULL"},
+            "params": {"view": "BASIC"},
         },
         {
             "method": "get",
             "path": "/tasks/task-123",
-            "params": {"view": "FULL"},
+            "params": {"view": "BASIC"},
         },
     ]
     assert waits == [1]
